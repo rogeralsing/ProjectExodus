@@ -477,6 +477,29 @@ namespace CsToKotlinTranspiler
 
         public override void VisitContinueStatement(ContinueStatementSyntax node)
         {
+            var loop = node.Ancestors().FirstOrDefault(a =>
+                a is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax);
+            if (loop is ForStatementSyntax { Declaration: null, Incrementors.Count: > 0 } forLoop)
+            {
+                // The loop becomes a while, where continue would skip the incrementors.
+                var needsBraces = node.Parent is not (BlockSyntax or SwitchSectionSyntax);
+                if (needsBraces)
+                {
+                    IndentWriteLine("{");
+                    _indent++;
+                }
+
+                WriteIncrementors(forLoop);
+                IndentWriteLine("continue");
+                if (needsBraces)
+                {
+                    _indent--;
+                    IndentWriteLine("}");
+                }
+
+                return;
+            }
+
             IndentWriteLine("continue");
         }
 
@@ -534,6 +557,16 @@ namespace CsToKotlinTranspiler
             NewLine();
         }
 
+        private void WriteIncrementors(ForStatementSyntax node)
+        {
+            foreach (var incrementor in node.Incrementors)
+            {
+                Indent();
+                Visit(incrementor);
+                NewLine();
+            }
+        }
+
         public override void VisitForStatement(ForStatementSyntax node)
         {
             if (node.Declaration == null && node.Condition is BinaryExpressionSyntax whileGuard)
@@ -552,8 +585,24 @@ namespace CsToKotlinTranspiler
                 }
                 Write(" ");
                 Visit(whileGuard.Right);
-                Write(")");
-                VisitMaybeBlock(node.Statement);
+                Write(") {");
+                NewLine();
+                _indent++;
+                if (node.Statement is BlockSyntax body)
+                {
+                    foreach (var s in body.Statements)
+                    {
+                        Visit(s);
+                    }
+                }
+                else
+                {
+                    Visit(node.Statement);
+                }
+
+                WriteIncrementors(node);
+                _indent--;
+                IndentWriteLine("}");
             }
             else if (node?.Declaration.Variables.Count == 1 &&
                 node?.Declaration.Variables.First() is VariableDeclaratorSyntax init &&

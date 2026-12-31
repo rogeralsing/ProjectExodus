@@ -96,6 +96,38 @@ public class TranspilerTests
         Assert.Contains("for (i in 0 until n)", kt);
     }
 
+    [Fact]
+    public void KeepsForLoopIncrementorInWhile()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { var x = i; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i < n\) \{\s*val x = i\s+i\+\+\s*\}", kt);
+    }
+
+    [Fact]
+    public void KeepsAllForLoopIncrementorsWithoutBraces()
+    {
+        var code = "class Example { void Loop(int n, int j) { var i = 0; for(; i < n; i++, j += 2) Foo(i); } void Foo(int i) { } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i < n\) \{\s*foo\(i\)\s+i\+\+\s+j \+= 2\s*\}", kt);
+    }
+
+    [Fact]
+    public void RunsForLoopIncrementorBeforeContinue()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { if (i == 1) { continue; } if (i == 2) continue; var x = i; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"if \(i == 1\) \{\s*i\+\+\s+continue\s*\}\s*if \(i == 2\)\s*\{\s*i\+\+\s+continue\s*\}\s*val x = i\s+i\+\+\s*\}", kt);
+    }
+
+    [Fact]
+    public void DoesNotRunOuterIncrementorBeforeInnerLoopContinue()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { while (n > 5) { continue; } } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(n > 5\) \{\s*continue\s*\}\s*i\+\+\s*\}", kt);
+    }
+
     [Theory]
     [InlineData("<")]
     [InlineData("<=")]
