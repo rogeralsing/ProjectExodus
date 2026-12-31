@@ -247,6 +247,8 @@ namespace CsToKotlinTranspiler
                 Write("toTypedArray");
                 Visit(node.ArgumentList);
             });
+            // List<T> declares its own ToArray, so it doesn't resolve to Enumerable.
+            Translate("List.ToArray", _methodTranslators["Enumerable.ToArray"]);
             Translate("Enumerable.Concat", (node, member) =>
             {
                 var a = node.ArgumentList.Arguments.First();

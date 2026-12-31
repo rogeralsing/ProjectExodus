@@ -249,6 +249,62 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void KeepsGetStringOnUnresolvedReceiverType()
+    {
+        var code = "using System.Text.Json; class Example { string Foo(ref Utf8JsonReader reader) { return reader.GetString(); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return reader.", kt);
+    }
+
+    [Fact]
+    public void TranslatesMethodOnUnresolvedReceiverWithMatchingName()
+    {
+        var code = "class Example { void Foo(IContext context, PID pid) { context.Tell(pid, 1); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("context.send(pid, 1)", kt);
+    }
+
+    [Fact]
+    public void TranslatesLinqWithUnresolvedLambdaBody()
+    {
+        var code = "using System.Linq; class Example { void Foo(int[] xs) { var a = xs.Where(x => Missing.Check(x)); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("xs.filter{", kt);
+    }
+
+    [Fact]
+    public void KeepsUserDefinedGetString()
+    {
+        var code = "class My { public string GetString(byte[] b) { return null; } } class Example { void Foo(My m, byte[] b) { var s = m.GetString(b); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val s = m.getString(b)", kt);
+    }
+
+    [Fact]
+    public void TranslatesGetStringOnDerivedEncoding()
+    {
+        var code = "using System.Text; class Example { void Foo(byte[] b) { var s = new UTF8Encoding().GetString(b); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("UTF8Encoding().decodeToString(b)", kt);
+    }
+
+    [Fact]
+    public void KeepsListContains()
+    {
+        var code = "using System.Collections.Generic; class Example { void Foo(List<int> l) { var c = l.Contains(1); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val c = l.contains(1)", kt);
+    }
+
+    [Fact]
+    public void TranslatesListToArray()
+    {
+        var code = "using System.Collections.Generic; class Example { void Foo(List<int> l) { var a = l.ToArray(); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val a = l.toTypedArray()", kt);
+    }
+
+    [Fact]
     public void TranslatesBitConverter()
     {
         var code = "using System; class Example { int Foo(byte[] b) { return BitConverter.ToInt32(b,0); } }";
