@@ -853,9 +853,16 @@ namespace CsToKotlinTranspiler
             Visit(node.Block);
             foreach (var c in node.Catches)
             {
-                var v = c.Declaration.Identifier.Text;
-                var t = TranslateType(c.Declaration.Type);
-                IndentWrite($"catch ({v} : {t})");
+                if (c.Declaration != null)
+                {
+                    var v = c.Declaration.Identifier.Text;
+                    var t = TranslateType(c.Declaration.Type);
+                    IndentWrite($"catch ({v} : {t})");
+                }
+                else
+                {
+                    IndentWrite("catch (exception : Throwable)");
+                }
                 Visit(c.Block);
             }
         }

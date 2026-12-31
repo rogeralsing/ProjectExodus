@@ -164,6 +164,23 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void TranslatesCatchWithoutDeclaration()
+    {
+        // A bare catch has no declaration in C#, but Kotlin requires a named, typed parameter.
+        var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch { Console.WriteLine(\"failed\"); } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"try\s*\{\s*println\(""a""\)\s*\}\s*catch \(exception : Throwable\)\s*\{\s*println\(""failed""\)\s*\}", kt);
+    }
+
+    [Fact]
+    public void TranslatesTypedCatchFollowedByCatchWithoutDeclaration()
+    {
+        var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch(Exception ex) { Console.WriteLine(\"typed\"); } catch { Console.WriteLine(\"bare\"); } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"catch \(ex : Exception\)\s*\{\s*println\(""typed""\)\s*\}\s*catch \(exception : Throwable\)\s*\{\s*println\(""bare""\)\s*\}", kt);
+    }
+
+    [Fact]
     public void TranslatesDelegateDeclaration()
     {
         var code = "public delegate int Adder(int a, int b);";
