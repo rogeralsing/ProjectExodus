@@ -258,6 +258,14 @@ namespace CsToKotlinTranspiler
             var declaringType = sym?.ContainingType ?? _model.GetTypeInfo(member.Expression).Type;
             if (string.IsNullOrEmpty(declaringType?.Name))
             {
+                // An unresolved bare identifier is a static class such as Convert or Regex,
+                // so its own name identifies the type.
+                if (member.Expression is IdentifierNameSyntax identifier &&
+                    CSharpExtensions.GetSymbolInfo(_model, identifier).Symbol == null)
+                {
+                    return _methodTranslators.GetValueOrDefault(identifier.Identifier.Text + "." + methodName);
+                }
+
                 // Nothing known about the receiver: the method name is all we have.
                 return _methodTranslators.GetValueOrDefault(methodName);
             }

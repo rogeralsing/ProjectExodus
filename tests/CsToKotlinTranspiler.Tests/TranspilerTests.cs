@@ -249,6 +249,22 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void KeepsConvertToInt32WhenConvertIsUnresolved()
+    {
+        var code = "class Example { int Foo(object value) { return Convert.ToInt32(value); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return Convert.", kt);
+    }
+
+    [Fact]
+    public void KeepsConvertToInt32WhenConvertIsResolved()
+    {
+        var code = "using System; class Example { int Foo(object value) { return Convert.ToInt32(value); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return Convert.toInt32(value)", kt);
+    }
+
+    [Fact]
     public void KeepsGetStringOnUnresolvedReceiverType()
     {
         var code = "using System.Text.Json; class Example { string Foo(ref Utf8JsonReader reader) { return reader.GetString(); } }";
