@@ -737,31 +737,42 @@ namespace CsToKotlinTranspiler
             }
         }
 
+        private void WriteCaseLabel(SwitchLabelSyntax label)
+        {
+            switch (label)
+            {
+                case CaseSwitchLabelSyntax constant:
+                    Visit(constant.Value);
+                    break;
+                case CasePatternSwitchLabelSyntax { Pattern: DeclarationPatternSyntax declaration }:
+                    Write("is " + TranslateType(declaration.Type));
+                    break;
+                case CasePatternSwitchLabelSyntax { Pattern: ConstantPatternSyntax constant }:
+                    Visit(constant.Expression);
+                    break;
+                case CasePatternSwitchLabelSyntax pattern:
+                    Write($"/* unsupported: case pattern {pattern.Pattern} */");
+                    break;
+            }
+        }
+
         public override void VisitSwitchSection(SwitchSectionSyntax node)
         {
-            var label = node.Labels.First();
+            // A default label covers every other label in its section.
+            var label = node.Labels.FirstOrDefault(l => l is DefaultSwitchLabelSyntax) ?? node.Labels.First();
             switch (label)
             {
                 case CasePatternSwitchLabelSyntax _:
                 {
-                    IndentWrite("is ");
-
-                    Delimit(node.Labels, i =>
-                    {
-                        var c = i as CasePatternSwitchLabelSyntax;
-                        var d = c.Pattern as DeclarationPatternSyntax;
-
-                        var t = TranslateType(d.Type);
-                        Write(t);
-                    });
+                    Indent();
+                    Delimit(node.Labels, WriteCaseLabel);
 
                     Write(" -> {");
                     NewLine();
                     _indent++;
-                    foreach (CasePatternSwitchLabelSyntax c in node.Labels)
+                    foreach (var c in node.Labels.OfType<CasePatternSwitchLabelSyntax>())
                     {
-                        var d = c.Pattern as DeclarationPatternSyntax;
-                        if (d.Designation is SingleVariableDesignationSyntax v)
+                        if (c.Pattern is DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax v })
                         {
                             IndentWriteLine($"val {v.Identifier.Text} = tmp");
                         }
@@ -792,11 +803,7 @@ namespace CsToKotlinTranspiler
                 case CaseSwitchLabelSyntax _:
                 {
                     Indent();
-                    Delimit(node.Labels, l =>
-                    {
-                        var x = l as CaseSwitchLabelSyntax;
-                        Visit(x.Value);
-                    });
+                    Delimit(node.Labels, WriteCaseLabel);
                     Write(" -> {");
                     NewLine();
                     _indent++;

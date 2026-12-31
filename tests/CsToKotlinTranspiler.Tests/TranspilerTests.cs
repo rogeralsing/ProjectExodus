@@ -155,6 +155,38 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void TranslatesCaseSharedWithDefaultToElse()
+    {
+        var code = "class Example { string Foo(int x) { switch(x) { case 1: return \"a\"; case 2: default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("else -> {", kt);
+    }
+
+    [Fact]
+    public void TranslatesSharedTypePatterns()
+    {
+        var code = "class Example { string Foo(object x) { switch(x) { case int _: case string _: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("is Int, is String -> {", kt);
+    }
+
+    [Fact]
+    public void TranslatesConstantSharedWithTypePattern()
+    {
+        var code = "class Example { string Foo(object x) { switch(x) { case 1: case string _: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("1, is String -> {", kt);
+    }
+
+    [Fact]
+    public void CommentsUnsupportedCasePattern()
+    {
+        var code = "class Example { string Foo(int x) { switch(x) { case > 5: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("/* unsupported: case pattern > 5 */", kt);
+    }
+
+    [Fact]
     public void TranslatesTryCatch()
     {
         var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch(Exception ex) { Console.WriteLine(ex.Message); } } }"; // try/catch preserved
