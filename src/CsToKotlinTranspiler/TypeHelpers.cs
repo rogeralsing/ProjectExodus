@@ -247,18 +247,50 @@ namespace CsToKotlinTranspiler
             }
         }
 
+        private Action<InvocationExpressionSyntax, MemberAccessExpressionSyntax> FindTranslator(InvocationExpressionSyntax node, MemberAccessExpressionSyntax member)
+        {
+            var methodName = member.Name.Identifier.Text;
+            var info = CSharpExtensions.GetSymbolInfo(_model, node);
+            var sym = info.Symbol ?? info.CandidateSymbols.FirstOrDefault();
+
+            // With a missing reference there is no method symbol, but Roslyn still knows
+            // the declared type name of the receiver (e.g. Utf8JsonReader).
+            var declaringType = sym?.ContainingType ?? _model.GetTypeInfo(member.Expression).Type;
+            if (string.IsNullOrEmpty(declaringType?.Name))
+            {
+                // An unresolved bare identifier is a static class such as Convert or Regex,
+                // so its own name identifies the type.
+                if (member.Expression is IdentifierNameSyntax identifier &&
+                    CSharpExtensions.GetSymbolInfo(_model, identifier).Symbol == null)
+                {
+                    return _methodTranslators.GetValueOrDefault(identifier.Identifier.Text + "." + methodName);
+                }
+
+                // Nothing known about the receiver: the method name is all we have.
+                return _methodTranslators.GetValueOrDefault(methodName);
+            }
+
+            // Walk base types so UTF8Encoding.GetString still matches Encoding.GetString.
+            for (var type = declaringType; type != null; type = type.BaseType)
+            {
+                if (_methodTranslators.TryGetValue(type.Name + "." + methodName, out var body))
+                {
+                    return body;
+                }
+            }
+
+            return null;
+        }
+
         public override void VisitInvocationExpression(InvocationExpressionSyntax node)
         {
             switch (node.Expression)
             {
                 case MemberAccessExpressionSyntax member:
                 {
-                    var methodName = member.Name.Identifier.Text;
                     var sym = CSharpExtensions.GetSymbolInfo(_model, node).Symbol;
-                    var containingTypeName = sym?.ContainingType?.Name;
-
-                    var signature = containingTypeName + "." + methodName;
-                    if (_methodTranslators.TryGetValue(signature, out var body) || _methodTranslators.TryGetValue(methodName, out body))
+                    var body = FindTranslator(node, member);
+                    if (body != null)
                     {
                         body(node, member);
                     }

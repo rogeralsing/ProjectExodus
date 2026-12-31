@@ -69,22 +69,30 @@ namespace CsToKotlinTranspiler
         }
 
 
+        private static ExpressionSyntax GetMutatedExpression(SyntaxNode node)
+        {
+            return node switch
+            {
+                AssignmentExpressionSyntax assignment => assignment.Left,
+                PostfixUnaryExpressionSyntax postfix when postfix.Kind() is SyntaxKind.PostIncrementExpression
+                    or SyntaxKind.PostDecrementExpression => postfix.Operand,
+                PrefixUnaryExpressionSyntax prefix when prefix.Kind() is SyntaxKind.PreIncrementExpression
+                    or SyntaxKind.PreDecrementExpression => prefix.Operand,
+                _ => null
+            };
+        }
+
         public string Run(SyntaxNode root)
         {
             Setup();
-            _assignments = root
+            // Symbols changed after declaration, by assignment or by ++/--
+            _mutatedSymbols = root
                 .DescendantNodes()
-                .OfType<AssignmentExpressionSyntax>()
-                // Track each assignment alongside the symbol it updates
-                .Select(exp => new { exp, symbol = _model.GetSymbolInfo(exp.Left).Symbol })
-                .Where(x => x.symbol != null)
-                // Group by the symbol using Roslyn's equality comparer to avoid analyzer warnings
-                .GroupBy(x => x.symbol!, SymbolEqualityComparer.Default)
-                // Build a lookup from symbol to its assignments
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Select(x => x.exp).ToArray(),
-                    SymbolEqualityComparer.Default);
+                .Select(GetMutatedExpression)
+                .Where(target => target != null)
+                .Select(target => _model.GetSymbolInfo(target).Symbol)
+                .Where(symbol => symbol != null)
+                .ToHashSet(SymbolEqualityComparer.Default);
 
             Visit(root);
             return _sb.ToString();

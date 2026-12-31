@@ -17,7 +17,7 @@ namespace CsToKotlinTranspiler
     public partial class KotlinTranspilerVisitor : CSharpSyntaxWalker
     {
         private readonly SemanticModel _model;
-        private Dictionary<ISymbol, AssignmentExpressionSyntax[]> _assignments;
+        private HashSet<ISymbol> _mutatedSymbols;
 
         public KotlinTranspilerVisitor(SemanticModel model, SyntaxWalkerDepth depth = SyntaxWalkerDepth.Node) :
             base(depth)
@@ -477,6 +477,29 @@ namespace CsToKotlinTranspiler
 
         public override void VisitContinueStatement(ContinueStatementSyntax node)
         {
+            var loop = node.Ancestors().FirstOrDefault(a =>
+                a is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax);
+            if (loop is ForStatementSyntax { Declaration: null, Incrementors.Count: > 0 } forLoop)
+            {
+                // The loop becomes a while, where continue would skip the incrementors.
+                var needsBraces = node.Parent is not (BlockSyntax or SwitchSectionSyntax);
+                if (needsBraces)
+                {
+                    IndentWriteLine("{");
+                    _indent++;
+                }
+
+                WriteIncrementors(forLoop);
+                IndentWriteLine("continue");
+                if (needsBraces)
+                {
+                    _indent--;
+                    IndentWriteLine("}");
+                }
+
+                return;
+            }
+
             IndentWriteLine("continue");
         }
 
@@ -534,9 +557,54 @@ namespace CsToKotlinTranspiler
             NewLine();
         }
 
+        private void WriteIncrementors(ForStatementSyntax node)
+        {
+            foreach (var incrementor in node.Incrementors)
+            {
+                Indent();
+                Visit(incrementor);
+                NewLine();
+            }
+        }
+
         public override void VisitForStatement(ForStatementSyntax node)
         {
-            if (node?.Declaration.Variables.Count == 1 &&
+            if (node.Declaration == null && node.Condition is BinaryExpressionSyntax whileGuard)
+            {
+                IndentWrite($"while (");
+                Visit(whileGuard.Left);
+                Write(" ");
+                switch (whileGuard.Kind())
+                {
+                    case SyntaxKind.LessThanExpression:
+                        Write("<");
+                        break;
+                    case SyntaxKind.LessThanOrEqualExpression:
+                        Write("<=");
+                        break;
+                }
+                Write(" ");
+                Visit(whileGuard.Right);
+                Write(") {");
+                NewLine();
+                _indent++;
+                if (node.Statement is BlockSyntax body)
+                {
+                    foreach (var s in body.Statements)
+                    {
+                        Visit(s);
+                    }
+                }
+                else
+                {
+                    Visit(node.Statement);
+                }
+
+                WriteIncrementors(node);
+                _indent--;
+                IndentWriteLine("}");
+            }
+            else if (node?.Declaration.Variables.Count == 1 &&
                 node?.Declaration.Variables.First() is VariableDeclaratorSyntax init &&
                 node?.Incrementors.Count == 1 &&
                 node?.Incrementors.First() is PostfixUnaryExpressionSyntax inc &&
@@ -718,31 +786,42 @@ namespace CsToKotlinTranspiler
             }
         }
 
+        private void WriteCaseLabel(SwitchLabelSyntax label)
+        {
+            switch (label)
+            {
+                case CaseSwitchLabelSyntax constant:
+                    Visit(constant.Value);
+                    break;
+                case CasePatternSwitchLabelSyntax { Pattern: DeclarationPatternSyntax declaration }:
+                    Write("is " + TranslateType(declaration.Type));
+                    break;
+                case CasePatternSwitchLabelSyntax { Pattern: ConstantPatternSyntax constant }:
+                    Visit(constant.Expression);
+                    break;
+                case CasePatternSwitchLabelSyntax pattern:
+                    Write($"/* unsupported: case pattern {pattern.Pattern} */");
+                    break;
+            }
+        }
+
         public override void VisitSwitchSection(SwitchSectionSyntax node)
         {
-            var label = node.Labels.First();
+            // A default label covers every other label in its section.
+            var label = node.Labels.FirstOrDefault(l => l is DefaultSwitchLabelSyntax) ?? node.Labels.First();
             switch (label)
             {
                 case CasePatternSwitchLabelSyntax _:
                 {
-                    IndentWrite("is ");
-
-                    Delimit(node.Labels, i =>
-                    {
-                        var c = i as CasePatternSwitchLabelSyntax;
-                        var d = c.Pattern as DeclarationPatternSyntax;
-
-                        var t = TranslateType(d.Type);
-                        Write(t);
-                    });
+                    Indent();
+                    Delimit(node.Labels, WriteCaseLabel);
 
                     Write(" -> {");
                     NewLine();
                     _indent++;
-                    foreach (CasePatternSwitchLabelSyntax c in node.Labels)
+                    foreach (var c in node.Labels.OfType<CasePatternSwitchLabelSyntax>())
                     {
-                        var d = c.Pattern as DeclarationPatternSyntax;
-                        if (d.Designation is SingleVariableDesignationSyntax v)
+                        if (c.Pattern is DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax v })
                         {
                             IndentWriteLine($"val {v.Identifier.Text} = tmp");
                         }
@@ -773,11 +852,7 @@ namespace CsToKotlinTranspiler
                 case CaseSwitchLabelSyntax _:
                 {
                     Indent();
-                    Delimit(node.Labels, l =>
-                    {
-                        var x = l as CaseSwitchLabelSyntax;
-                        Visit(x.Value);
-                    });
+                    Delimit(node.Labels, WriteCaseLabel);
                     Write(" -> {");
                     NewLine();
                     _indent++;
@@ -834,9 +909,16 @@ namespace CsToKotlinTranspiler
             Visit(node.Block);
             foreach (var c in node.Catches)
             {
-                var v = c.Declaration.Identifier.Text;
-                var t = TranslateType(c.Declaration.Type);
-                IndentWrite($"catch ({v} : {t})");
+                if (c.Declaration != null)
+                {
+                    var v = c.Declaration.Identifier.Text;
+                    var t = TranslateType(c.Declaration.Type);
+                    IndentWrite($"catch ({v} : {t})");
+                }
+                else
+                {
+                    IndentWrite("catch (exception : Throwable)");
+                }
                 Visit(c.Block);
             }
         }
@@ -1426,7 +1508,7 @@ namespace CsToKotlinTranspiler
         private bool IsMutated(SyntaxNode node)
         {
             var symbol = _model.GetDeclaredSymbol(node);
-            return _assignments.ContainsKey(symbol);
+            return _mutatedSymbols.Contains(symbol);
         }
 
         public override void VisitVariableDeclaration(VariableDeclarationSyntax node)

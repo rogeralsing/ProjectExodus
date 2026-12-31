@@ -97,6 +97,71 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void KeepsForLoopIncrementorInWhile()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { var x = i; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i < n\) \{\s*val x = i\s+i\+\+\s*\}", kt);
+    }
+
+    [Fact]
+    public void KeepsAllForLoopIncrementorsWithoutBraces()
+    {
+        var code = "class Example { void Loop(int n, int j) { var i = 0; for(; i < n; i++, j += 2) Foo(i); } void Foo(int i) { } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i < n\) \{\s*foo\(i\)\s+i\+\+\s+j \+= 2\s*\}", kt);
+    }
+
+    [Fact]
+    public void RunsForLoopIncrementorBeforeContinue()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { if (i == 1) { continue; } if (i == 2) continue; var x = i; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"if \(i == 1\) \{\s*i\+\+\s+continue\s*\}\s*if \(i == 2\)\s*\{\s*i\+\+\s+continue\s*\}\s*val x = i\s+i\+\+\s*\}", kt);
+    }
+
+    [Fact]
+    public void DoesNotRunOuterIncrementorBeforeInnerLoopContinue()
+    {
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i < n; i++) { while (n > 5) { continue; } } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(n > 5\) \{\s*continue\s*\}\s*i\+\+\s*\}", kt);
+    }
+
+    [Theory]
+    [InlineData("<")]
+    [InlineData("<=")]
+    public void TranslatesForLoopWithoutDeclarationToWhile(string op)
+    {
+        // Without a loop variable there is no range to iterate, so only the condition is kept.
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i " + op + " n;) { i++; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i " + op + @" n\)\s*\{\s*i\+\+\s*\}", kt);
+        Assert.DoesNotContain("for (", kt);
+    }
+
+    [Theory]
+    [InlineData("i++")]
+    [InlineData("i--")]
+    [InlineData("++i")]
+    [InlineData("--i")]
+    public void TranslatesIncrementedLocalToVar(string expression)
+    {
+        var code = "class Example { void Foo() { var i = 0; var j = 0; " + expression + "; } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("var i = 0", kt);
+        Assert.Contains("val j = 0", kt);
+    }
+
+    [Fact]
+    public void TranslatesIncrementedFieldToVar()
+    {
+        var code = "class Example { private int count = 0; void Foo() { count++; } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("var count", kt);
+    }
+
+    [Fact]
     public void TranslatesWhileLoop()
     {
         var code = "class Example { void Loop() { var i = 0; while(i < 10) { i++; } } }";
@@ -143,12 +208,61 @@ public class TranspilerTests
     }
 
     [Fact]
+    public void TranslatesCaseSharedWithDefaultToElse()
+    {
+        var code = "class Example { string Foo(int x) { switch(x) { case 1: return \"a\"; case 2: default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("else -> {", kt);
+    }
+
+    [Fact]
+    public void TranslatesSharedTypePatterns()
+    {
+        var code = "class Example { string Foo(object x) { switch(x) { case int _: case string _: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("is Int, is String -> {", kt);
+    }
+
+    [Fact]
+    public void TranslatesConstantSharedWithTypePattern()
+    {
+        var code = "class Example { string Foo(object x) { switch(x) { case 1: case string _: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("1, is String -> {", kt);
+    }
+
+    [Fact]
+    public void CommentsUnsupportedCasePattern()
+    {
+        var code = "class Example { string Foo(int x) { switch(x) { case > 5: return \"a\"; default: return \"b\"; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("/* unsupported: case pattern > 5 */", kt);
+    }
+
+    [Fact]
     public void TranslatesTryCatch()
     {
         var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch(Exception ex) { Console.WriteLine(ex.Message); } } }"; // try/catch preserved
         var kt = KotlinTranspiler.Transpile(code);
         Assert.Contains("try", kt);
         Assert.Contains("catch (ex : Exception)", kt);
+    }
+
+    [Fact]
+    public void TranslatesCatchWithoutDeclaration()
+    {
+        // A bare catch has no declaration in C#, but Kotlin requires a named, typed parameter.
+        var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch { Console.WriteLine(\"failed\"); } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"try\s*\{\s*println\(""a""\)\s*\}\s*catch \(exception : Throwable\)\s*\{\s*println\(""failed""\)\s*\}", kt);
+    }
+
+    [Fact]
+    public void TranslatesTypedCatchFollowedByCatchWithoutDeclaration()
+    {
+        var code = "using System; class Example { void Foo() { try { Console.WriteLine(\"a\"); } catch(Exception ex) { Console.WriteLine(\"typed\"); } catch { Console.WriteLine(\"bare\"); } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"catch \(ex : Exception\)\s*\{\s*println\(""typed""\)\s*\}\s*catch \(exception : Throwable\)\s*\{\s*println\(""bare""\)\s*\}", kt);
     }
 
     [Fact]
@@ -217,6 +331,78 @@ public class TranspilerTests
         var code = "using System.Text; class Example { void Foo(byte[] b) { var s = Encoding.UTF8.GetString(b); } }";
         var kt = KotlinTranspiler.Transpile(code);
         Assert.Contains("String(b, Charsets.UTF_8)", kt);
+    }
+
+    [Fact]
+    public void KeepsConvertToInt32WhenConvertIsUnresolved()
+    {
+        var code = "class Example { int Foo(object value) { return Convert.ToInt32(value); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return Convert.", kt);
+    }
+
+    [Fact]
+    public void KeepsConvertToInt32WhenConvertIsResolved()
+    {
+        var code = "using System; class Example { int Foo(object value) { return Convert.ToInt32(value); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return Convert.toInt32(value)", kt);
+    }
+
+    [Fact]
+    public void KeepsGetStringOnUnresolvedReceiverType()
+    {
+        var code = "using System.Text.Json; class Example { string Foo(ref Utf8JsonReader reader) { return reader.GetString(); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("return reader.", kt);
+    }
+
+    [Fact]
+    public void TranslatesMethodOnUnresolvedReceiverWithMatchingName()
+    {
+        var code = "class Example { void Foo(IContext context, PID pid) { context.Tell(pid, 1); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("context.send(pid, 1)", kt);
+    }
+
+    [Fact]
+    public void TranslatesLinqWithUnresolvedLambdaBody()
+    {
+        var code = "using System.Linq; class Example { void Foo(int[] xs) { var a = xs.Where(x => Missing.Check(x)); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("xs.filter{", kt);
+    }
+
+    [Fact]
+    public void KeepsUserDefinedGetString()
+    {
+        var code = "class My { public string GetString(byte[] b) { return null; } } class Example { void Foo(My m, byte[] b) { var s = m.GetString(b); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val s = m.getString(b)", kt);
+    }
+
+    [Fact]
+    public void TranslatesGetStringOnDerivedEncoding()
+    {
+        var code = "using System.Text; class Example { void Foo(byte[] b) { var s = new UTF8Encoding().GetString(b); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("UTF8Encoding().decodeToString(b)", kt);
+    }
+
+    [Fact]
+    public void KeepsListContains()
+    {
+        var code = "using System.Collections.Generic; class Example { void Foo(List<int> l) { var c = l.Contains(1); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val c = l.contains(1)", kt);
+    }
+
+    [Fact]
+    public void TranslatesListToArray()
+    {
+        var code = "using System.Collections.Generic; class Example { void Foo(List<int> l) { var a = l.ToArray(); } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("val a = l.toTypedArray()", kt);
     }
 
     [Fact]
