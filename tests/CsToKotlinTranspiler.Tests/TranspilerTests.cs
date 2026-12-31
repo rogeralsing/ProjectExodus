@@ -96,6 +96,18 @@ public class TranspilerTests
         Assert.Contains("for (i in 0 until n)", kt);
     }
 
+    [Theory]
+    [InlineData("<")]
+    [InlineData("<=")]
+    public void TranslatesForLoopWithoutDeclarationToWhile(string op)
+    {
+        // Without a loop variable there is no range to iterate, so only the condition is kept.
+        var code = "class Example { void Loop(int n) { var i = 0; for(; i " + op + " n;) { i++; } } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Matches(@"while \(i " + op + @" n\)\s*\{\s*i\+\+\s*\}", kt);
+        Assert.DoesNotContain("for (", kt);
+    }
+
     [Fact]
     public void TranslatesWhileLoop()
     {

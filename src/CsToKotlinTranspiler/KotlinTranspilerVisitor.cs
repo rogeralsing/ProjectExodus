@@ -536,7 +536,26 @@ namespace CsToKotlinTranspiler
 
         public override void VisitForStatement(ForStatementSyntax node)
         {
-            if (node?.Declaration.Variables.Count == 1 &&
+            if (node.Declaration == null && node.Condition is BinaryExpressionSyntax whileGuard)
+            {
+                IndentWrite($"while (");
+                Visit(whileGuard.Left);
+                Write(" ");
+                switch (whileGuard.Kind())
+                {
+                    case SyntaxKind.LessThanExpression:
+                        Write("<");
+                        break;
+                    case SyntaxKind.LessThanOrEqualExpression:
+                        Write("<=");
+                        break;
+                }
+                Write(" ");
+                Visit(whileGuard.Right);
+                Write(")");
+                VisitMaybeBlock(node.Statement);
+            }
+            else if (node?.Declaration.Variables.Count == 1 &&
                 node?.Declaration.Variables.First() is VariableDeclaratorSyntax init &&
                 node?.Incrementors.Count == 1 &&
                 node?.Incrementors.First() is PostfixUnaryExpressionSyntax inc &&
