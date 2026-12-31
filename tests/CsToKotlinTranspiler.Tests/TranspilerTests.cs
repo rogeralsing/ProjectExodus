@@ -140,6 +140,27 @@ public class TranspilerTests
         Assert.DoesNotContain("for (", kt);
     }
 
+    [Theory]
+    [InlineData("i++")]
+    [InlineData("i--")]
+    [InlineData("++i")]
+    [InlineData("--i")]
+    public void TranslatesIncrementedLocalToVar(string expression)
+    {
+        var code = "class Example { void Foo() { var i = 0; var j = 0; " + expression + "; } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("var i = 0", kt);
+        Assert.Contains("val j = 0", kt);
+    }
+
+    [Fact]
+    public void TranslatesIncrementedFieldToVar()
+    {
+        var code = "class Example { private int count = 0; void Foo() { count++; } }";
+        var kt = KotlinTranspiler.Transpile(code);
+        Assert.Contains("var count", kt);
+    }
+
     [Fact]
     public void TranslatesWhileLoop()
     {

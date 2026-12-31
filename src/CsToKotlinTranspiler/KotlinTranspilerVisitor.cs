@@ -17,7 +17,7 @@ namespace CsToKotlinTranspiler
     public partial class KotlinTranspilerVisitor : CSharpSyntaxWalker
     {
         private readonly SemanticModel _model;
-        private Dictionary<ISymbol, AssignmentExpressionSyntax[]> _assignments;
+        private HashSet<ISymbol> _mutatedSymbols;
 
         public KotlinTranspilerVisitor(SemanticModel model, SyntaxWalkerDepth depth = SyntaxWalkerDepth.Node) :
             base(depth)
@@ -1508,7 +1508,7 @@ namespace CsToKotlinTranspiler
         private bool IsMutated(SyntaxNode node)
         {
             var symbol = _model.GetDeclaredSymbol(node);
-            return _assignments.ContainsKey(symbol);
+            return _mutatedSymbols.Contains(symbol);
         }
 
         public override void VisitVariableDeclaration(VariableDeclarationSyntax node)
